@@ -1219,8 +1219,9 @@
   const TURTLE_G = 4;  // カメ
   const TURTLE_K = 5;  // 金カメ
 
-  let boardCols = 4; // 横（列）初期値: 4
-  let boardRows = 3; // 縦（行）初期値: 3
+  const searchParams = new URLSearchParams(location.search);
+  let boardCols = +searchParams.get("cols") || 4; // 横（列）初期値: 4
+  let boardRows = +searchParams.get("rows") || 3; // 縦（行）初期値: 3
 
   const PIECE_INFO = {
     [LEADER]: {
@@ -1268,6 +1269,13 @@
       dotsSelf: ["d-n","d-ne","d-e","d-se","d-s","d-w"],
       dotsOpp:  ["d-n","d-nw","d-w","d-sw","d-s","d-e"]
     }
+  };
+
+  const FEN_MAPPING = {
+    "k": LEADER,
+    "b": WHALE,
+    "r": DOLPHIN,
+    "p": TURTLE_G,
   };
 
   const KANJI_ROWS = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
@@ -1347,6 +1355,98 @@
       winner: 0,
       winReason: ""
     };
+  }
+
+  function createStateFromSFEN(cols = boardCols, rows = boardRows, sfen = null) {
+    if (!sfen) return createInitialState(boardCols, boardRows);
+    try {
+      const board = Array(cols * rows).fill(EMPTY);
+      const set = (r, c, piece) => {
+        if (r >= 0 && r < rows && c >= 0 && c < cols) {
+          board[r * cols + c] = piece;
+        }
+      };
+
+      const [CONF, TURN, HAND, TURN_NUM] = sfen.replaceAll("_", " ").split(" "); // accept spaces or underscores
+      const LINES = CONF.split("/");
+      const handSelf = { [WHALE]: 0, [DOLPHIN]: 0, [TURTLE_G]: 0 };
+      const handOpp = { [WHALE]: 0, [DOLPHIN]: 0, [TURTLE_G]: 0 };
+      if (HAND && HAND !== "-") {
+        let count = null;
+        let upgrade = false;
+        HAND.split("").forEach(c => {
+          if (c >= "0" && c <= "9") {
+            if (count === null) {
+              count = +c;
+            } else {
+              count = count * 10 + (+c);
+            };
+          } else if (c === "+") {
+            upgrade = true;
+          } else {
+            const piece = FEN_MAPPING[c.toLowerCase()];
+            if (upgrade) throw Error("No upgrade piece should be on hand");
+            if (piece === undefined) throw Error("Invalid Piece");
+            if (piece === LEADER) throw Error("No leader piece should be on hand");
+            const target = (c >= "a" && c <= "z") ? handOpp : handSelf;
+            target[piece] += count ?? 1;
+            count = null;
+            upgrade = false;
+          }
+        })
+      };
+
+      LINES.forEach((LINE, COL) => {
+        let ROW = 0;
+        let count = null;
+        let upgrade = false;
+        LINE.split("").forEach(c => {
+          if (c >= "0" && c <= "9") {
+            if (count === null) {
+              count = +c;
+            } else {
+              count = count * 10 + (+c);
+            };
+          } else if (c === "+") {
+            upgrade = true;
+          } else {
+            if (count) {
+              // skip blank
+              ROW += count;
+              count = null;
+            };
+            let piece = FEN_MAPPING[c.toLowerCase()];
+            if (piece === undefined) throw Error("Invalid Piece");
+            if (upgrade) {
+              if (piece === TURTLE_G) {
+                piece = TURTLE_K;
+              } else {
+                throw Error("No upgrades available for " + PIECE_INFO[piece].name);
+              }
+            };
+            const target = (c >= "a" && c <= "z") ? -piece : piece;
+            set(ROW, cols - 1 - COL, target);
+            ROW += 1;
+            upgrade = false;
+          }
+        })
+      })
+
+      return {
+        cols,
+        rows,
+        board,
+        handSelf: handSelf,
+        handOpp:  handOpp,
+        turn: TURN.toLowerCase() === "w" ? OPP : SELF,
+        lastMove: null,
+        winner: 0,
+        winReason: ""
+      };
+    } catch (err) {
+      console.error(err);
+      return createInitialState(boardCols, boardRows);
+    }
   }
 
   function cloneState(s) {
@@ -1746,7 +1846,13 @@
   // ==========================================
   // 4. UI状態管理 & 動的リサイズ（可変マス数・スクロール防止）
   // ==========================================
-  let history = [createInitialState(boardCols, boardRows)];
+  let history = [];
+  let sfen = searchParams.get("sfen");
+  if (sfen != null) {
+    history.push(createStateFromSFEN(boardCols, boardRows, sfen));
+  } else {
+    history.push(createInitialState(boardCols, boardRows));
+  }
   let historyIndex = 0;
 
   let selectedBoardIdx = null;
